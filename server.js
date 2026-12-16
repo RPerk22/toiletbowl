@@ -125,7 +125,6 @@ app.get('/login-popup', (req, res) => {
     client_id: process.env.YAHOO_CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: 'fspt-r',
     state: 'toiletbowl2025'
   });
   const authUrl = `https://api.login.yahoo.com/oauth2/request_auth?${params}`;
