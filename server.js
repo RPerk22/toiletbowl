@@ -92,12 +92,9 @@ app.get('/login-popup', (req, res) => {
   });
   const authUrl = `https://api.login.yahoo.com/oauth2/request_auth?${params}`;
   
-  res.send(`<!DOCTYPE html>
-<html><body style="margin:0;background:#111;color:#fff;font-family:sans-serif;text-align:center;padding:80px">
-  <h2>Connecting to Yahoo Fantasy...</h2>
-  <p>Redirecting...</p>
-  <script>setTimeout(()=>location="${authUrl}",800)</script>
-</body></html>`);
+  // Send the browser straight to Yahoo with an HTTP redirect, so it works
+  // even where the page's script is blocked or delayed.
+  res.redirect(302, authUrl);
 });
 
 app.get('/callback-popup', async (req, res) => {
