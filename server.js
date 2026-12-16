@@ -195,7 +195,8 @@ app.get('/api/yahoo', async (req, res) => {
     res.json(response.data);
   } catch (err) {
     console.error('Yahoo API error:', err.response?.data || err.message);
-    res.status(err.response?.status || 500).json({ error: err.message });
+    // Pass Yahoo's own error details through so problems can be diagnosed.
+    res.status(err.response?.status || 500).json({ error: err.message, yahoo: err.response?.data ?? null });
   }
 });
 
