@@ -10,41 +10,55 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ——— DATABASE: Vercel KV (Redis) or fallback to memory ———
+// ——— DATABASE: Redis (Vercel KV / Upstash) or fallback to memory ———
+// Serverless instances don't share memory, so the Yahoo login must live in
+// Redis for every visitor to see it.
 let store = { tokens: null, lastRefresh: 0 };
+const REDIS_URL = process.env.KV_REDIS_URL || process.env.KV_URL || process.env.REDIS_URL;
+const STORE_KEY = 'toiletbowl-db';
+let redis = null;
+let redisReady = Promise.resolve(false);
 
-if (process.env.KV_REDIS_URL || process.env.KV_URL) {
+if (REDIS_URL) {
   const { createClient } = require('redis');
-  const client = createClient({
-    url: process.env.KV_REDIS_URL || process.env.KV_URL
+  redis = createClient({
+    url: REDIS_URL,
+    socket: { connectTimeout: 3000, reconnectStrategy: retries => (retries > 2 ? false : 200) }
   });
-  client.on('error', err => console.log('Redis Error:', err));
-
-  (async () => {
-    try {
-      await client.connect();
-      const data = await client.get('toiletbowl-db');
-      if (data) store = JSON.parse(data);
-      console.log('Loaded tokens from Vercel KV');
-    } catch (err) {
-      console.log('KV connect failed, using memory only');
-    }
-  })();
-
-  global.saveStore = async () => {
-    try {
-      await client.set('toiletbowl-db', JSON.stringify(store));
-    } catch (err) {
-      console.log('Failed to save to KV');
-    }
-  };
+  redis.on('error', err => console.log('Redis Error:', err.message));
+  const timeout = new Promise(resolve => setTimeout(() => resolve(false), 4000));
+  redisReady = Promise.race([redis.connect().then(() => true), timeout]).catch(err => {
+    console.log('Redis connect failed, using memory only:', err.message);
+    return false;
+  });
 } else {
-  global.saveStore = async () => {}; // no-op locally
+  console.log('No Redis URL set (KV_REDIS_URL, KV_URL or REDIS_URL); login is kept in memory only');
+}
+
+// Re-read the store from Redis, so a login saved by another instance is seen.
+async function loadStore() {
+  if (!(await redisReady)) return;
+  try {
+    const data = await redis.get(STORE_KEY);
+    if (data) store = JSON.parse(data);
+  } catch (err) {
+    console.log('Failed to load from Redis:', err.message);
+  }
+}
+
+async function saveStore() {
+  if (!(await redisReady)) return;
+  try {
+    await redis.set(STORE_KEY, JSON.stringify(store));
+  } catch (err) {
+    console.log('Failed to save to Redis:', err.message);
+  }
 }
 
 // ——— TOKEN HELPERS ———
 async function getAccessToken() {
   const now = Date.now();
+  if (!store.tokens) await loadStore();
   if (store.tokens?.access_token && store.lastRefresh > now - 3500000) {
     return store.tokens.access_token;
   }
@@ -159,6 +173,17 @@ app.get('/api/yahoo', async (req, res) => {
     console.error('Yahoo API error:', err.response?.data || err.message);
     res.status(err.response?.status || 500).json({ error: err.message });
   }
+});
+
+// Quick health check: shows whether the login is stored somewhere shared.
+app.get('/api/status', async (req, res) => {
+  const redisConnected = await redisReady;
+  if (!store.tokens) await loadStore();
+  res.json({
+    storage: redisConnected ? 'redis' : 'memory',
+    redisConfigured: Boolean(REDIS_URL),
+    loggedIn: Boolean(store.tokens?.refresh_token)
+  });
 });
 
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
