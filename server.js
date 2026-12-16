@@ -18,20 +18,38 @@ const REDIS_URL = process.env.KV_REDIS_URL || process.env.KV_URL || process.env.
 const STORE_KEY = 'toiletbowl-db';
 let redis = null;
 let redisReady = Promise.resolve(false);
+let redisError = null; // last connection error, for /api/status
+const redisUrlVar = ['KV_REDIS_URL', 'KV_URL', 'REDIS_URL'].find(k => process.env[k]) || null;
+const redisScheme = REDIS_URL ? REDIS_URL.split(':')[0] : null;
+const cleanError = err => String(err?.message || err).replace(/\/\/[^@\s]*@/g, '//***@');
 
 if (REDIS_URL) {
   const { createClient } = require('redis');
-  redis = createClient({
-    url: REDIS_URL,
-    socket: { connectTimeout: 3000, reconnectStrategy: retries => (retries > 2 ? false : 200) }
-  });
-  redis.on('error', err => console.log('Redis Error:', err.message));
-  const timeout = new Promise(resolve => setTimeout(() => resolve(false), 4000));
+  try {
+    redis = createClient({
+      url: REDIS_URL,
+      socket: { connectTimeout: 3000, reconnectStrategy: retries => (retries > 2 ? false : 200) }
+    });
+  } catch (err) {
+    // e.g. an https:// REST URL instead of a redis:// URL
+    redis = null;
+    redisError = cleanError(err);
+    console.log('Redis setup failed, using memory only:', redisError);
+  }
+}
+
+if (redis) {
+  redis.on('error', err => { redisError = cleanError(err); console.log('Redis Error:', redisError); });
+  const timeout = new Promise(resolve => setTimeout(() => {
+    redisError = redisError || 'timed out connecting after 8s';
+    resolve(false);
+  }, 8000));
   redisReady = Promise.race([redis.connect().then(() => true), timeout]).catch(err => {
-    console.log('Redis connect failed, using memory only:', err.message);
+    redisError = cleanError(err);
+    console.log('Redis connect failed, using memory only:', redisError);
     return false;
   });
-} else {
+} else if (!REDIS_URL) {
   console.log('No Redis URL set (KV_REDIS_URL, KV_URL or REDIS_URL); login is kept in memory only');
 }
 
@@ -182,6 +200,9 @@ app.get('/api/status', async (req, res) => {
   res.json({
     storage: redisConnected ? 'redis' : 'memory',
     redisConfigured: Boolean(REDIS_URL),
+    redisUrlVar,
+    redisScheme,
+    redisError: redisConnected ? null : redisError,
     loggedIn: Boolean(store.tokens?.refresh_token)
   });
 });
