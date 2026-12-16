@@ -72,9 +72,14 @@ async function getAccessToken() {
 }
 
 // ——— ROUTES ———
-const BASE_URL = process.env.VERCEL_URL 
-  ? `https://${process.env.VERCEL_URL}`
-  : (process.env.NGROK_URL || 'http://localhost:3000');
+// Yahoo only accepts the exact redirect URI registered on the app, so use a
+// stable URL. VERCEL_URL changes with every deployment; the production
+// domain (e.g. toiletbowl.vercel.app) does not. APP_URL overrides both.
+const BASE_URL = process.env.APP_URL
+  || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`)
+  || (process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`)
+  || process.env.NGROK_URL
+  || 'http://localhost:3000';
 
 app.get('/login-popup', (req, res) => {
   const redirectUri = `${BASE_URL}/callback-popup`;
@@ -126,9 +131,26 @@ app.get('/callback-popup', async (req, res) => {
   }
 });
 
+// Only forward requests (and our Yahoo token) to the Yahoo Fantasy API.
+function isAllowedYahooUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' &&
+    u.hostname === 'fantasysports.yahooapis.com' &&
+    u.port === '' &&
+    u.username === '' &&
+    u.password === '' &&
+    u.pathname.startsWith('/fantasy/v2/');
+}
+
 app.get('/api/yahoo', async (req, res) => {
   const url = req.query.url;
   if (!url) return res.status(400).json({ error: "Missing url" });
+  if (!isAllowedYahooUrl(url)) return res.status(400).json({ error: "URL not allowed" });
 
   try {
     const token = await getAccessToken();
