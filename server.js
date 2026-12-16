@@ -17,45 +17,51 @@ let store = { tokens: null, lastRefresh: 0 };
 const REDIS_URL = process.env.KV_REDIS_URL || process.env.KV_URL || process.env.REDIS_URL;
 const STORE_KEY = 'toiletbowl-db';
 let redis = null;
-let redisReady = Promise.resolve(false);
+let connecting = null;
 let redisError = null; // last connection error, for /api/status
 const redisUrlVar = ['KV_REDIS_URL', 'KV_URL', 'REDIS_URL'].find(k => process.env[k]) || null;
 const redisScheme = REDIS_URL ? REDIS_URL.split(':')[0] : null;
 const cleanError = err => String(err?.message || err).replace(/\/\/[^@\s]*@/g, '//***@');
+if (!REDIS_URL) console.log('No Redis URL set (KV_REDIS_URL, KV_URL or REDIS_URL); login is kept in memory only');
 
-if (REDIS_URL) {
-  const { createClient } = require('redis');
-  try {
-    redis = createClient({
-      url: REDIS_URL,
-      socket: { connectTimeout: 3000, reconnectStrategy: retries => (retries > 2 ? false : 200) }
-    });
-  } catch (err) {
-    // e.g. an https:// REST URL instead of a redis:// URL
-    redis = null;
-    redisError = cleanError(err);
-    console.log('Redis setup failed, using memory only:', redisError);
+// Connect lazily, inside a request. Connecting at startup doesn't work well on
+// serverless: the instance can be frozen mid-connect and a failure would stick
+// for the instance's whole life. Here every request retries if needed.
+async function redisReady() {
+  if (!REDIS_URL) return false;
+  if (redis?.isReady) return true;
+  if (!connecting) {
+    connecting = (async () => {
+      const { createClient } = require('redis');
+      if (redis) redis.disconnect().catch(() => {});
+      const client = createClient({
+        url: REDIS_URL,
+        socket: { connectTimeout: 5000, reconnectStrategy: retries => (retries > 2 ? false : 200) }
+      });
+      client.on('error', err => { redisError = cleanError(err); console.log('Redis Error:', redisError); });
+      redis = client;
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out connecting after 6s')), 6000);
+      });
+      try {
+        await Promise.race([client.connect(), timeout]);
+        redisError = null;
+      } finally {
+        clearTimeout(timer);
+      }
+    })().catch(err => {
+      redisError = cleanError(err);
+      console.log('Redis connect failed, using memory only:', redisError);
+    }).finally(() => { connecting = null; });
   }
-}
-
-if (redis) {
-  redis.on('error', err => { redisError = cleanError(err); console.log('Redis Error:', redisError); });
-  const timeout = new Promise(resolve => setTimeout(() => {
-    redisError = redisError || 'timed out connecting after 8s';
-    resolve(false);
-  }, 8000));
-  redisReady = Promise.race([redis.connect().then(() => true), timeout]).catch(err => {
-    redisError = cleanError(err);
-    console.log('Redis connect failed, using memory only:', redisError);
-    return false;
-  });
-} else if (!REDIS_URL) {
-  console.log('No Redis URL set (KV_REDIS_URL, KV_URL or REDIS_URL); login is kept in memory only');
+  await connecting;
+  return Boolean(redis?.isReady);
 }
 
 // Re-read the store from Redis, so a login saved by another instance is seen.
 async function loadStore() {
-  if (!(await redisReady)) return;
+  if (!(await redisReady())) return;
   try {
     const data = await redis.get(STORE_KEY);
     if (data) store = JSON.parse(data);
@@ -65,7 +71,7 @@ async function loadStore() {
 }
 
 async function saveStore() {
-  if (!(await redisReady)) return;
+  if (!(await redisReady())) return;
   try {
     await redis.set(STORE_KEY, JSON.stringify(store));
   } catch (err) {
@@ -195,7 +201,7 @@ app.get('/api/yahoo', async (req, res) => {
 
 // Quick health check: shows whether the login is stored somewhere shared.
 app.get('/api/status', async (req, res) => {
-  const redisConnected = await redisReady;
+  const redisConnected = await redisReady();
   if (!store.tokens) await loadStore();
   res.json({
     storage: redisConnected ? 'redis' : 'memory',
