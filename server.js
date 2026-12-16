@@ -121,10 +121,10 @@ app.get('/callback-popup', async (req, res) => {
     store.lastRefresh = Date.now();
     await saveStore();
 
-    res.send('<script>if(opener) opener.loginSuccess(); else alert("Success!"); window.close();</script>');
+    res.send(`<script>if(opener){opener.loginSuccess();window.close()}else{location='/'}</script>`);
   } catch (err) {
     console.error('Callback error:', err.message);
-    res.send(`<script>if(opener) opener.loginFailed?.(); window.close();</script>`);
+    res.send(`<p style="font-family:sans-serif">Yahoo login failed. <a href="/">Back to the Toilet Bowl</a></p><script>if(opener){opener.loginFailed?.();window.close()}</script>`);
   }
 });
 
