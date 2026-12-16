@@ -159,6 +159,7 @@
   <div style="font-size:4rem;margin:20px">💩🚽🧻</div>
   <div style="margin:20px 0">
     <select id="yearSelect" style="padding:10px 20px;font-size:1.2rem;border-radius:10px;background:var(--card);color:var(--text);border:2px solid var(--primary)">
+      <option value="2026">2026</option>
       <option value="2025">2025</option>
       <option value="2024">2024</option>
       <option value="2023">2023</option>
@@ -218,7 +219,9 @@
     "2022": "414.l.501368", 
     "2023": "423.l.340798", 
     "2024": "449.l.812034", 
-    "2025": "461.l.773315"
+    "2025": "461.l.773315",
+    // "nfl" means Yahoo's current NFL season, so this works before we know 2026's game number
+    "2026": "nfl.l.387139"
   };
 
   let currentYear = Object.keys(yearToLeagueKey).slice(-1)[0]; // Default to latest year
@@ -527,7 +530,7 @@
   document.getElementById('yearSelect').addEventListener('change', function() {
     currentYear = this.value;
     LEAGUE_KEY = yearToLeagueKey[currentYear];
-    isCurrentYear = currentYear === "2025"; // Only auto-refresh for current year
+    isCurrentYear = currentYear === Object.keys(yearToLeagueKey).slice(-1)[0]; // Only auto-refresh for current year
     // Update the title
     document.querySelector('h1').textContent = `TOILET BOWL ${currentYear}`;
     // Clear saved week since weeks change by year
