@@ -156,11 +156,25 @@ app.get('/callback-popup', async (req, res) => {
       refresh_token: tokenRes.data.refresh_token
     };
     store.lastRefresh = Date.now();
+    // Non-secret facts about the login, shown by /api/status for diagnosis.
+    store.lastLogin = {
+      at: new Date().toISOString(),
+      ok: true,
+      responseFields: Object.keys(tokenRes.data),
+      scope: tokenRes.data.scope ?? null
+    };
     await saveStore();
 
     res.send(`<script>if(opener){opener.loginSuccess();window.close()}else{location='/'}</script>`);
   } catch (err) {
-    console.error('Callback error:', err.message);
+    console.error('Callback error:', err.message, err.response?.data);
+    store.lastLogin = {
+      at: new Date().toISOString(),
+      ok: false,
+      error: err.message,
+      yahoo: err.response?.data ?? null
+    };
+    await saveStore();
     res.send(`<p style="font-family:sans-serif">Yahoo login failed. <a href="/">Back to the Toilet Bowl</a></p><script>if(opener){opener.loginFailed?.();window.close()}</script>`);
   }
 });
@@ -209,7 +223,9 @@ app.get('/api/status', async (req, res) => {
     redisUrlVar,
     redisScheme,
     redisError: redisConnected ? null : redisError,
-    loggedIn: Boolean(store.tokens?.refresh_token)
+    loggedIn: Boolean(store.tokens?.refresh_token),
+    lastTokenRefresh: store.lastRefresh ? new Date(store.lastRefresh).toISOString() : null,
+    lastLogin: store.lastLogin ?? null
   });
 });
 
