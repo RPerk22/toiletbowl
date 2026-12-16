@@ -72,9 +72,14 @@ async function getAccessToken() {
 }
 
 // ——— ROUTES ———
-const BASE_URL = process.env.VERCEL_URL 
-  ? `https://${process.env.VERCEL_URL}`
-  : (process.env.NGROK_URL || 'http://localhost:3000');
+// Yahoo only accepts the exact redirect URI registered on the app, so use a
+// stable URL. VERCEL_URL changes with every deployment; the production
+// domain (e.g. toiletbowl.vercel.app) does not. APP_URL overrides both.
+const BASE_URL = process.env.APP_URL
+  || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`)
+  || (process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`)
+  || process.env.NGROK_URL
+  || 'http://localhost:3000';
 
 app.get('/login-popup', (req, res) => {
   const redirectUri = `${BASE_URL}/callback-popup`;
