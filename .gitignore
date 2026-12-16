@@ -1,0 +1,4 @@
+.env
+.env.*
+db.json
+.DS_Store

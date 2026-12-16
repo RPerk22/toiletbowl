@@ -126,9 +126,26 @@ app.get('/callback-popup', async (req, res) => {
   }
 });
 
+// Only forward requests (and our Yahoo token) to the Yahoo Fantasy API.
+function isAllowedYahooUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' &&
+    u.hostname === 'fantasysports.yahooapis.com' &&
+    u.port === '' &&
+    u.username === '' &&
+    u.password === '' &&
+    u.pathname.startsWith('/fantasy/v2/');
+}
+
 app.get('/api/yahoo', async (req, res) => {
   const url = req.query.url;
   if (!url) return res.status(400).json({ error: "Missing url" });
+  if (!isAllowedYahooUrl(url)) return res.status(400).json({ error: "URL not allowed" });
 
   try {
     const token = await getAccessToken();
